@@ -1,5 +1,6 @@
 import redis from "../config/redis.js";
 import User from "../models/user.model.js";
+import emailQueue from "../utils/queue.js";
 
 export const createUser = async (req, res) => {
     try {
@@ -22,10 +23,16 @@ export const createUser = async (req, res) => {
 
         await redis.del("user:all");
         const user = await User.create({ name, email, age });
+        const emailJob = await emailQueue.add("emailQueue", { email });
+        console.log(`Email job started: ${emailJob.id} for ${email}`);
 
         return res.status(201).json({
             message: "User created successfully",
             success: true,
+            emailJob: {
+                id: emailJob.id,
+                status: "started"
+            },
             user
         });
     } catch (error) {

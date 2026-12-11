@@ -188,3 +188,98 @@ Rate limit exceed hone par:
 ```
 
 Window khatam hone ke baad Redis key expire ho jaati hai aur IP ka counter dobara shuru hota hai.
+
+## BullMQ Email Queue and Worker
+
+Project me email sending ko background job ke through handle kiya gaya hai. User create hone ke baad email job Redis-backed BullMQ queue me add hota hai.
+
+### Flow
+
+1. `createUser` controller naya user MongoDB me save karta hai
+2. User save hone ke baad `emailQueue.add()` se email job create hota hai
+3. Job Redis me `email-queue` queue ke andar add hota hai
+4. Server start hone par `utils/worker.js` ka BullMQ worker queue process karta hai
+5. Worker `sendEmail()` function call karta hai
+6. Email job complete hone par worker `completed` event aur console log deta hai
+
+### Queue
+
+Queue ka implementation `utils/queue.js` me hai:
+
+```javascript
+const emailQueue = new Queue("email-queue", { connection: redis });
+```
+
+Naya job controller me create kiya jaata hai:
+
+```javascript
+const emailJob = await emailQueue.add("emailQueue", { email });
+```
+
+Job add hone ke baad API response me job status milta hai:
+
+```json
+{
+  "message": "User created successfully",
+  "success": true,
+  "emailJob": {
+    "id": "1",
+    "status": "started"
+  },
+  "user": {}
+}
+```
+
+### Worker
+
+Worker ka implementation `utils/worker.js` me hai:
+
+```javascript
+const emailWorker = new Worker(
+  "email-queue",
+  async (job) => {
+    const { email } = job.data;
+    const result = await sendEmail(email);
+    return result;
+  },
+  { connection: redis }
+);
+```
+
+Worker server start hone ke waqt automatically register hota hai:
+
+```javascript
+import "./utils/worker.js";
+```
+
+### Email Sender
+
+`utils/sendEmail.js` me simulated email sender hai:
+
+```javascript
+const sendEmail = async (email) => {
+  await new Promise((resolve) => setTimeout(resolve, 5000));
+  return `Email sent to: ${email}`;
+};
+```
+
+Abhi 5-second delay ke baad success message return hota hai. Later is function ko real email provider jaise Nodemailer, Resend, ya SendGrid ke saath replace kiya ja sakta hai.
+
+### Console Logs
+
+Email job ke lifecycle ke important steps console me visible hain:
+
+```text
+Email job started: 1 for user@example.com
+Processing email job 1 for user@example.com
+Email sent to: user@example.com
+Email job completed: 1
+```
+
+Job fail hone par:
+
+```text
+Email job failed: 1 Error: ...
+```
+
+Job start hona sirf queue me job add hone ko indicate karta hai. Actual email send hone ki confirmation worker ke `completed` event aur `Email sent to:` console log se milti hai.
